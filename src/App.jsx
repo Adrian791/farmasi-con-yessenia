@@ -302,6 +302,8 @@ export default function App() {
                   <input type="text" placeholder="Nombre del producto (ej. Café Nutriplus)" className="w-full border p-2 rounded text-sm" value={nuevoProd.nombre} onChange={e => setNuevoProd({...nuevoProd, nombre: e.target.value})} />
                   <div className="grid grid-cols-2 gap-3">
                     <input type="number" placeholder="Precio (₡)" className="border p-2 rounded text-sm" value={nuevoProd.precio} onChange={e => setNuevoProd({...nuevoProd, precio: e.target.value})} />
+
+
                     <input type="number" placeholder="Cantidad inicial" className="border p-2 rounded text-sm" value={nuevoProd.stock} onChange={e => setNuevoProd({...nuevoProd, stock: e.target.value})} />
                   </div>
                   <select className="w-full border p-2 rounded text-sm" value={nuevoProd.categoria} onChange={e => setNuevoProd({...nuevoProd, categoria: e.target.value})}>
@@ -309,7 +311,8 @@ export default function App() {
                   </select>
                   <div>
                     <label className="block text-xs text-gray-600 mb-1">Foto (aparecerá en pantalla cliente):</label>
-                    <input type="file" accept="image/*" onChange={e => setNuevoProd({...nuevoProd, imagen: e.target.files && e.target.files})} className="text-xs" />
+                    <input type="file" accept="image/*" onChange={e => setNuevoProd({...nuevoProd, imagen: e.target.files?.[0]})} className="text-xs" />
+
                   </div>
                   <button disabled={subiendo} className="w-full bg-rose-600 text-white py-2.5 rounded-lg font-bold text-sm hover:bg-rose-700">
                     {subiendo ? "Subiendo..." : "+ Guardar en Inventario y Catálogo"}

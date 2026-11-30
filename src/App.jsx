@@ -56,9 +56,10 @@ export default function App() {
   const [metodoPago, setMetodoPago] = useState("SINPE Móvil");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [tabAdmin, setTabAdmin] = useState("inventario");
+const [nuevoCliente, setNuevoCliente] = useState({ nombre: "", telefono: "", productoId: "", productoManual: "", montoCompra: "", abonoInicial: "" });
+
   const [nuevoProd, setNuevoProd] = useState({ nombre: "", precio: "", categoria: "Rendimiento Físico", stock: 1, imagen: null });
-  const [nuevoCliente, setNuevoCliente] = useState({ nombre: "", telefono: "", abonoInicial: "" });
+  
   const [ventaRapida, setVentaRapida] = useState({ productoId: "", cantidad: 1, clienteId: "", montoAbonado: "" });
   const [subiendo, setSubiendo] = useState(false);
 
@@ -211,20 +212,77 @@ export default function App() {
     setVentaRapida({ productoId: "", cantidad: 1, clienteId: "", montoAbonado: "" });
     alert("¡Venta registrada! Inventario, catálogo y cuentas actualizados.");
   };
-
   const guardarCliente = async (e) => {
     e.preventDefault();
-    if (!nuevoCliente.nombre || !nuevoCliente.telefono) return;
+    if (!nuevoCliente.nombre || !nuevoCliente.telefono) return alert("Escribe el nombre y teléfono del cliente.");
+
+    const prodObj = productos.find(p => p.id === nuevoCliente.productoId);
+    const nombreProd = prodObj ? prodObj.nombre : (nuevoCliente.productoManual.trim() || "");
+    const precioCompra = prodObj ? Number(prodObj.precio) : Number(nuevoCliente.montoCompra || 0);
     const abonoInit = Number(nuevoCliente.abonoInicial || 0);
-    await addDoc(collection(db, "clientes"), {
+    const saldoInicial = Math.max(0, precioCompra - abonoInit);
+    const fechaTexto = new Date().toLocaleDateString('es-CR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const mesClave = new Date().toLocaleDateString('es-CR', { month: 'long', year: 'numeric' });
+
+    const historialInicial = [];
+    if (nombreProd && precioCompra > 0) {
+      historialInicial.push(`${fechaTexto}: Compró ${nombreProd} (₡${precioCompra.toLocaleString('es-CR')})`);
+    }
+    if (abonoInit > 0) {
+      historialInicial.push(`${fechaTexto}: Pago inicial / Abono ₡${abonoInit.toLocaleString('es-CR')}`);
+    }
+
+    const docRef = await addDoc(collection(db, "clientes"), {
       nombre: nuevoCliente.nombre,
       telefono: nuevoCliente.telefono,
-      totalComprado: 0,
+      totalComprado: precioCompra,
       abono: abonoInit,
-      saldo: 0,
-      historial: abonoInit > 0 ? [`Abono inicial: ₡${abonoInit.toLocaleString('es-CR')}`] : []
+      saldo: saldoInicial,
+      fechaCancelado: (saldoInicial === 0 && precioCompra > 0) ? fechaTexto : "",
+      historial: historialInicial
     });
-    setNuevoCliente({ nombre: "", telefono: "", abonoInicial: "" });
+
+    if (prodObj && prodObj.stock > 0) {
+      await updateDoc(doc(db, "productos", prodObj.id), { stock: prodObj.stock - 1 });
+    }
+
+    if (precioCompra > 0) {
+      await addDoc(collection(db, "ventas"), {
+        productoId: prodObj ? prodObj.id : "",
+        productoNombre: nombreProd || "Compra directa cliente",
+        cantidad: 1,
+        total: precioCompra,
+        abonado: abonoInit,
+        clienteId: docRef.id,
+        clienteNombre: nuevoCliente.nombre,
+        fecha: fechaTexto,
+        mes: mesClave.charAt(0).toUpperCase() + mesClave.slice(1),
+        fechaISO: new Date().toISOString()
+      });
+    }
+
+    setNuevoCliente({ nombre: "", telefono: "", productoId: "", productoManual: "", montoCompra: "", abonoInicial: "" });
+    alert("¡Cliente y compra registrados!");
+  };
+  const agregarCompraACliente = async (cliente) => {
+    const desc = prompt(`¿Qué producto compró ${cliente.nombre}?`);
+    if (!desc) return;
+    const montoStr = prompt(`¿Cuál es el precio total en colones (₡) de "${desc}"?`);
+    if (!montoStr || isNaN(montoStr) || Number(montoStr) <= 0) return;
+
+    const monto = Number(montoStr);
+    const nuevoTotal = Number(cliente.totalComprado || 0) + monto;
+    const abonadoActual = Number(cliente.abono || 0);
+    const nuevoSaldo = Math.max(0, nuevoTotal - abonadoActual);
+    const fechaTexto = new Date().toLocaleDateString('es-CR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const historialActual = Array.isArray(cliente.historial) ? cliente.historial : [];
+
+    await updateDoc(doc(db, "clientes", cliente.id), {
+      totalComprado: nuevoTotal,
+      saldo: nuevoSaldo,
+      fechaCancelado: "",
+      historial: [...historialActual, `${fechaTexto}: Compró ${desc} (₡${monto.toLocaleString('es-CR')})`]
+    });
   };
 
   const registrarAbonoCliente = async (cliente) => {
@@ -236,12 +294,20 @@ export default function App() {
     const nuevoSaldo = Math.max(0, totalComp - nuevoAbono);
     const fechaTexto = new Date().toLocaleDateString('es-CR', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const historialActual = Array.isArray(cliente.historial) ? cliente.historial : [];
+    const yaCancelado = nuevoSaldo === 0 && totalComp > 0;
+
     await updateDoc(doc(db, "clientes", cliente.id), {
       abono: nuevoAbono,
       saldo: nuevoSaldo,
-      historial: [...historialActual, `${fechaTexto}: Abonó ₡${monto.toLocaleString('es-CR')}`]
+      fechaCancelado: yaCancelado ? (cliente.fechaCancelado || fechaTexto) : "",
+      historial: [
+        ...historialActual,
+        `${fechaTexto}: Abonó ₡${monto.toLocaleString('es-CR')}${yaCancelado ? " (¡Cuenta cancelada!)" : ""}`
+      ]
     });
   };
+
+
   const ventasPorMes = ventas.reduce((acc, v) => {
     const mes = v.mes || "Sin fecha";
     if (!acc[mes]) acc[mes] = { total: 0, cobrado: 0, unidades: 0, cantidadVentas: 0 };
@@ -414,30 +480,61 @@ export default function App() {
               </div>
             </div>
           )}
-          {tabAdmin === "clientes" && (
+          
+                    {tabAdmin === "clientes" && (
             <div className="space-y-6">
-              <form onSubmit={guardarCliente} className="bg-white p-4 rounded-xl shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <input type="text" placeholder="Nombre cliente *" className="border p-2 rounded text-sm" value={nuevoCliente.nombre} onChange={e => setNuevoCliente({...nuevoCliente, nombre: e.target.value})} required />
-                <input type="tel" placeholder="Teléfono (ej. 88888888) *" className="border p-2 rounded text-sm" value={nuevoCliente.telefono} onChange={e => setNuevoCliente({...nuevoCliente, telefono: e.target.value})} required />
-                <input type="number" placeholder="Abono inicial opcional (₡)" className="border p-2 rounded text-sm" value={nuevoCliente.abonoInicial} onChange={e => setNuevoCliente({...nuevoCliente, abonoInicial: e.target.value})} />
-                <button className="bg-rose-600 text-white rounded font-semibold py-2 text-sm">+ Agregar Cliente</button>
-              </form>
+              <form onSubmit={guardarCliente} className="bg-white p-5 rounded-xl shadow-sm space-y-3 border-l-4 border-rose-600">
+                <h3 className="font-bold text-gray-800 border-b pb-2">Registrar Nuevo Cliente y Compra</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input type="text" placeholder="Nombre del cliente *" className="border p-2 rounded text-sm" value={nuevoCliente.nombre} onChange={e => setNuevoCliente({...nuevoCliente, nombre: e.target.value})} required />
+                  <input type="tel" placeholder="Teléfono (ej. 88888888) *" className="border p-2 rounded text-sm" value={nuevoCliente.telefono} onChange={e => setNuevoCliente({...nuevoCliente, telefono: e.target.value})} required />
+                </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <select className="border p-2 rounded text-sm bg-white" value={nuevoCliente.productoId} onChange={e => setNuevoCliente({...nuevoCliente, productoId: e.target.value, productoManual: "", montoCompra: ""})}>
+                    <option value="">-- Elegir producto de inventario --</option>
+                    {productos.map(p => (
+                      <option key={p.id} value={p.id}>{p.nombre} - ₡{Number(p.precio).toLocaleString('es-CR')}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="O escribe producto manual"
+                    disabled={!!nuevoCliente.productoId}
+                    className="border p-2 rounded text-sm disabled:bg-gray-100"
+                    value={nuevoCliente.productoManual}
+                    onChange={e => setNuevoCliente({...nuevoCliente, productoManual: e.target.value})}
+                  />
+                  <input
+                    type="number"
+                    placeholder="Precio manual (₡)"
+                    disabled={!!nuevoCliente.productoId}
+                    className="border p-2 rounded text-sm disabled:bg-gray-100"
+                    value={nuevoCliente.montoCompra}
+                    onChange={e => setNuevoCliente({...nuevoCliente, montoCompra: e.target.value})}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <input type="number" placeholder="Pago inicial / Abono hoy (₡)" className="border p-2 rounded text-sm" value={nuevoCliente.abonoInicial} onChange={e => setNuevoCliente({...nuevoCliente, abonoInicial: e.target.value})} />
+                  <button className="bg-rose-600 text-white rounded-lg font-bold py-2.5 text-sm hover:bg-rose-700">+ Guardar Cliente y Cuenta</button>
+                </div>
+              </form>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {clientes.map(c => {
                   const saldo = Number(c.saldo || 0);
                   const cancelado = saldo === 0 && Number(c.totalComprado || 0) > 0;
                   return (
                     <div key={c.id} className="bg-white p-4 rounded-xl shadow-sm border space-y-3">
-                      <div className="flex justify-between items-start">
+                      <div className="flex justify-between items-start gap-2">
                         <div>
                           <h4 className="font-bold text-gray-800 text-base">{c.nombre}</h4>
                           <a href={"https://wa" + ".me/506" + c.telefono} target="_blank" rel="noreferrer" className="text-xs text-green-600 underline font-medium">WhatsApp: {c.telefono}</a>
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 shrink-0">
                           {cancelado ? (
-                            <span className="bg-green-100 text-green-700 text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1">
-                              <CheckCircle size={13}/> Cancelado
+                            <span className="bg-green-100 text-green-700 text-[11px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1">
+                              <CheckCircle size={13}/> Cancelado {c.fechaCancelado ? `(${c.fechaCancelado})` : ""}
                             </span>
                           ) : saldo > 0 ? (
                             <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2.5 py-1 rounded-full">Pendiente</span>
@@ -450,7 +547,7 @@ export default function App() {
 
                       <div className="grid grid-cols-3 gap-2 bg-gray-50 p-2.5 rounded-lg text-center text-xs">
                         <div>
-                          <span className="text-gray-500 block">Comprado</span>
+                          <span className="text-gray-500 block">Total Compras</span>
                           <span className="font-bold text-gray-800">₡{Number(c.totalComprado || 0).toLocaleString('es-CR')}</span>
                         </div>
                         <div>
@@ -463,14 +560,19 @@ export default function App() {
                         </div>
                       </div>
 
-                      <button onClick={() => registrarAbonoCliente(c)} className="w-full bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold py-1.5 rounded-lg text-xs flex items-center justify-center gap-1">
-                        <DollarSign size={14}/> Registrar Abono
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button onClick={() => agregarCompraACliente(c)} className="bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold py-1.5 rounded-lg text-xs flex items-center justify-center gap-1">
+                          <Plus size={14}/> Otra Compra
+                        </button>
+                        <button onClick={() => registrarAbonoCliente(c)} className="bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold py-1.5 rounded-lg text-xs flex items-center justify-center gap-1">
+                          <DollarSign size={14}/> Registrar Abono
+                        </button>
+                      </div>
 
                       {Array.isArray(c.historial) && c.historial.length > 0 && (
                         <div className="border-t pt-2">
                           <p className="text-[11px] font-semibold text-gray-500 mb-1">Historial de compras y abonos:</p>
-                          <ul className="text-xs text-gray-600 space-y-0.5 max-h-24 overflow-y-auto">
+                          <ul className="text-xs text-gray-600 space-y-0.5 max-h-28 overflow-y-auto">
                             {c.historial.map((item, idx) => <li key={idx}>• {item}</li>)}
                           </ul>
                         </div>
@@ -481,6 +583,7 @@ export default function App() {
               </div>
             </div>
           )}
+
           {tabAdmin === "tarjeta" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="bg-white p-5 rounded-xl shadow-sm space-y-3">
@@ -498,6 +601,7 @@ export default function App() {
               </div>
             </div>
           )}
+
 
           {tabAdmin === "estadisticas" && (
             <div className="space-y-6">

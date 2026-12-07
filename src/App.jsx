@@ -53,6 +53,8 @@ export default function App() {
   const [verCarrito, setVerCarrito] = useState(false);
   const [nombreCliente, setNombreCliente] = useState("");
   const [direccionCliente, setDireccionCliente] = useState("");
+    const [tabAdmin, setTabAdmin] = useState("inventario");
+
   const [metodoPago, setMetodoPago] = useState("SINPE Móvil");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
